@@ -31,6 +31,32 @@
 ### 6. 异常处理
 - `ProxyException`: 代理异常类，用于处理代理过程中的异常情况
 
+### 7. 请求切点
+- `ProxyHook`: 代理请求切点接口，类似 AOP 的 `before` / `after` 通知
+- `ProxyHookChain`: 切点链，按 `Ordered` 升序执行 `before`、逆序执行 `after`，单个钩子异常仅记日志并跳过
+
+使用方式：实现 `ProxyHook` 并注册为 Spring Bean（`@Component` 或 `@Bean`）即可生效；
+`before` 返回非 null 响应即短路（不再转发，也不再执行 after）；`after` 可返回新响应替换代理响应。
+启用 Mock 的路由在切点之前处理，不经过切点。
+
+```java
+@Component
+public class CacheHook implements ProxyHook {
+    @Override
+    public ProxyClient.ProxyResponse before(HttpServletRequest request, ProxyRoute route) {
+        // 命中缓存则直接返回 ProxyClient.ProxyResponse，否则返回 null 继续转发
+        return null;
+    }
+
+    @Override
+    public ProxyClient.ProxyResponse after(HttpServletRequest request, ProxyRoute route,
+                                           ProxyClient.ProxyResponse response) {
+        // 可读取/改写/替换 response，返回 null 视为不修改
+        return response;
+    }
+}
+```
+
 ## 核心功能
 
 ### 1. HTTP代理

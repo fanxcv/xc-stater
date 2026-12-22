@@ -3,6 +3,7 @@ package `fun`.fan.xc.plugin.proxy.interceptor
 import `fun`.fan.xc.plugin.proxy.config.ProxyConfigurationManager
 import `fun`.fan.xc.plugin.proxy.config.ProxyProperties
 import `fun`.fan.xc.plugin.proxy.exception.ProxyException
+import `fun`.fan.xc.plugin.proxy.hook.ProxyHookChain
 import `fun`.fan.xc.plugin.proxy.mock.ProxyMockDataLoader
 import `fun`.fan.xc.plugin.proxy.mock.ProxyMockMatcher
 import `fun`.fan.xc.plugin.proxy.mock.ProxyMockResponseHandler
@@ -43,7 +44,8 @@ class ProxyInterceptor(
     private val responseTransformer: HttpResponseTransformer,
     private val mockDataLoader: ProxyMockDataLoader,
     private val mockMatcher: ProxyMockMatcher,
-    private val mockResponseHandler: ProxyMockResponseHandler
+    private val mockResponseHandler: ProxyMockResponseHandler,
+    private val hookChain: ProxyHookChain = ProxyHookChain(emptyList())
 ) : HandlerInterceptor {
 
     private val log: Logger = LoggerFactory.getLogger(ProxyInterceptor::class.java)
@@ -84,15 +86,22 @@ class ProxyInterceptor(
                 throw ProxyException("MOCK_HANDLED") // 特殊异常，用于标识Mock已处理
             }
 
-            // 使用路由特定超时，如果未设置则使用全局超时
-            val effectiveTimeout = if (matchedConfig.timeout > 0) matchedConfig.timeout else properties.timeout
+            // 请求前切点：任一钩子返回响应则短路
+            val hookResponse = hookChain.before(request, matchedConfig.route)
+            if (hookResponse != null) {
+                hookResponse
+            } else {
+                // 使用路由特定超时，如果未设置则使用全局超时
+                val effectiveTimeout = if (matchedConfig.timeout > 0) matchedConfig.timeout else properties.timeout
 
-            // 使用路由特定重试次数，如果未设置则使用全局重试次数
-            val effectiveRetryCount =
-                if (matchedConfig.retryCount > 0) matchedConfig.retryCount else properties.retryCount
+                // 使用路由特定重试次数，如果未设置则使用全局重试次数
+                val effectiveRetryCount =
+                    if (matchedConfig.retryCount > 0) matchedConfig.retryCount else properties.retryCount
 
-            // 执行完整的代理流程（步骤3-7）
-            orchestrator.executeProxyFlow(request, matchedConfig, effectiveTimeout, effectiveRetryCount)
+                // 执行完整的代理流程（步骤3-7），再执行请求后切点
+                val proxied = orchestrator.executeProxyFlow(request, matchedConfig, effectiveTimeout, effectiveRetryCount)
+                hookChain.after(request, matchedConfig.route, proxied)
+            }
         }
 
         // 使用HttpResponseTransformer处理响应
